@@ -31,6 +31,8 @@
 #include <version.h>
 #include <byteswap.h>
 
+#include <input/input.h>
+
 #include "config.h"
 #include "file.h"
 #include "discord.h"
@@ -231,13 +233,13 @@ static void set_network_status(const char *state, unsigned int colour)
 	status_line("Network init", state, colour);
 }
 
+static int scanAnnounced;
+
 static void announce_scan(void)
 {
-	static int announced;
-
-	if (announced)
+	if (scanAnnounced)
 		return;
-	announced = 1;
+	scanAnnounced = 1;
 
 #ifndef NO_TFTP
 	printf("\nLooking for files on TFTP and local media...\n\n");
@@ -480,10 +482,33 @@ static void print_bullet(void)
 #define LDV_FUSE_FIRST 7
 #define LDV_FUSE_LAST  11
 
+static int infoHidden;
+
+static void print_hidden(int n)
+{
+	char buf[41];
+	int i;
+
+	if (n > (int)sizeof(buf) - 1)
+		n = (int)sizeof(buf) - 1;
+
+	for (i = 0; i < n; i++)
+		buf[i] = 'X';
+
+	buf[n] = '\0';
+	printf("%s", buf);
+}
+
 static void print_fuse_word(u64 value, int highlight)
 {
 	char hex[17], one[2];
 	int n;
+
+	if (infoHidden)
+	{
+		print_hidden(16);
+		return;
+	}
 
 	sprintf(hex, "%08x%08x",
 		(unsigned int)(value >> 32), (unsigned int)(value & 0xffffffff));
@@ -858,7 +883,7 @@ static unsigned int xell_nand_offset(void)
 	return 0;
 }
 
-static int nand_bad_blocks(void)
+static int nand_bad_blocks_probe(void)
 {
 	static unsigned char page[MAX_PAGE_SZ];
 	int block, bad = 0, blocks = sfc.size_blocks;
@@ -895,6 +920,20 @@ static int nand_bad_blocks(void)
 	}
 
 	return bad;
+}
+
+static int nand_bad_blocks(void)
+{
+	static int done;
+	static int value;
+
+	if (!done)
+	{
+		value = nand_bad_blocks_probe();
+		done = 1;
+	}
+
+	return value;
 }
 
 #define SMC_HDR_LEN_OFF   0x78
@@ -1033,7 +1072,7 @@ static const struct
 		"CR4" },
 };
 
-static const char *smc_variant(void)
+static const char *smc_variant_probe(void)
 {
 	static unsigned char win[SMC_VAR_WINDOW];
 	int type = xenon_get_console_type();
@@ -1072,6 +1111,20 @@ static const char *smc_variant(void)
 	}
 
 	return NULL;
+}
+
+static const char *smc_variant(void)
+{
+	static int done;
+	static const char * value;
+
+	if (!done)
+	{
+		value = smc_variant_probe();
+		done = 1;
+	}
+
+	return value;
 }
 
 #define SMC_QUERY_VERSION 0x12
@@ -1254,7 +1307,7 @@ static const char *ata_model(struct xenon_ata_device *dev)
 #define SS_MODEL_OFF        0x1C
 #define SS_MODEL_LEN        40
 
-static int security_sectors_present(void)
+static int security_sectors_present_probe(void)
 {
 	static unsigned char sec[XENON_DISK_SECTOR_SIZE] __attribute__((aligned(128)));
 	char model[sizeof(ata.model) + 1];
@@ -1284,6 +1337,20 @@ static int security_sectors_present(void)
 		swapped[n] = '\0';
 
 	return strcmp(plain, model) == 0 || strcmp(swapped, model) == 0;
+}
+
+static int security_sectors_present(void)
+{
+	static int done;
+	static int value;
+
+	if (!done)
+	{
+		value = security_sectors_present_probe();
+		done = 1;
+	}
+
+	return value;
 }
 
 #define SECTORS_PER_GB 1953125
@@ -1404,7 +1471,7 @@ static int ata_identify(struct xenon_ata_device *dev, unsigned char *buf,
 	return 1;
 }
 
-static const char *drive_firmware(struct xenon_ata_device *dev, int packet)
+static const char *drive_firmware_probe(struct xenon_ata_device *dev, int packet)
 {
 	static unsigned char buf[XENON_DISK_SECTOR_SIZE] __attribute__((aligned(128)));
 	static char rev[ID_REV_LEN + 1];
@@ -1438,6 +1505,20 @@ static const char *drive_firmware(struct xenon_ata_device *dev, int packet)
 	return NULL;
 }
 
+static const char *drive_firmware(struct xenon_ata_device *dev, int packet)
+{
+	static int done;
+	static const char *value;
+
+	if (!done)
+	{
+		value = drive_firmware_probe(dev, packet);
+		done = 1;
+	}
+
+	return value;
+}
+
 static int smart_table_ok(const unsigned char *buf)
 {
 	int n, seen = 0, last = 0;
@@ -1459,7 +1540,7 @@ static int smart_table_ok(const unsigned char *buf)
 	return seen >= 3;
 }
 
-static int smart_read_table(unsigned char *buf, uint8_t feature)
+static int smart_read_table_probe(unsigned char *buf, uint8_t feature)
 {
 	int i;
 
@@ -1493,6 +1574,23 @@ static int smart_read_table(unsigned char *buf, uint8_t feature)
 	}
 
 	return smart_table_ok(buf);
+}
+
+static int smart_read_table(unsigned char *buf, uint8_t feature)
+{
+	static unsigned char cache[2][XENON_DISK_SECTOR_SIZE];
+	static int done[2], ok[2];
+	int slot = (feature == SMART_READ_DATA) ? 0 : 1;
+
+	if (!done[slot])
+	{
+		ok[slot] = smart_read_table_probe(cache[slot], feature);
+		done[slot] = 1;
+	}
+
+	memcpy(buf, cache[slot], XENON_DISK_SECTOR_SIZE);
+
+	return ok[slot];
 }
 
 static int smart_attr(const unsigned char *buf, int id, uint32_t *out)
@@ -1653,7 +1751,7 @@ static void print_smart_wear(int health)
 	printf("\n");
 }
 
-static int drive_health(void)
+static int drive_health_probe(void)
 {
 	uint8_t mid, high;
 
@@ -1695,6 +1793,20 @@ static int drive_health(void)
 		return HEALTH_FAILING;
 
 	return HEALTH_UNKNOWN;
+}
+
+static int drive_health(void)
+{
+	static int done;
+	static int value;
+
+	if (!done)
+	{
+		value = drive_health_probe();
+		done = 1;
+	}
+
+	return value;
 }
 
 static const char *drive_name(struct xenon_ata_device *dev)
@@ -2120,8 +2232,11 @@ static void print_key_plain(const char *name, unsigned char *data,
 	print_bullet();
 	printf("%s: ", name);
 
-	for (i = 0; i < 16; i++)
-		printf("%02X", data[i]);
+	if (infoHidden)
+		print_hidden(32);
+	else
+		for (i = 0; i < 16; i++)
+			printf("%02X", data[i]);
 
 	if (note)
 	{
@@ -2142,8 +2257,13 @@ static void print_key_hi(const char *name, unsigned char *data,
 	printf("%s: ", name);
 
 	console_set_colors(bg, KEY_COLOUR);
-	for (i = 0; i < 16; i++)
-		printf("%02X", data[i]);
+
+	if (infoHidden)
+		print_hidden(32);
+	else
+		for (i = 0; i < 16; i++)
+			printf("%02X", data[i]);
+
 	console_set_colors(bg, fg);
 
 	if (note)
@@ -2186,7 +2306,15 @@ static void print_kv_ascii(const char *label, unsigned char keyid, int len,
 			return;
 
 	print_bullet();
-	printf("%s: %s\n", label, out);
+
+	if (infoHidden)
+	{
+		printf("%s: ", label);
+		print_hidden((int)strlen(out));
+		printf("\n");
+	}
+	else
+		printf("%s: %s\n", label, out);
 }
 
 static char mfgDate[24];
@@ -2298,7 +2426,8 @@ static void print_console_keys(void)
 		if (vInline == 1)
 		{
 			for (n = 0; n < 0x10; n++)
-				sprintf(vhex + n * 2, "%02X", vkey[n]);
+				sprintf(vhex + n * 2,
+					infoHidden ? "XX" : "%02X", vkey[n]);
 
 			print_key_hi("CPU Key", key, vhex, console_color[1]);
 		}
@@ -2381,7 +2510,12 @@ static void print_console_keys(void)
 		int drift = mfgWeek - serial_week();
 
 		print_bullet();
-		printf("Serial: %s", consoleSerial);
+		printf("Serial: ");
+
+		if (infoHidden)
+			print_hidden((int)strlen(consoleSerial));
+		else
+			printf("%s", consoleSerial);
 
 		if (mfgDate[0])
 		{
@@ -2418,10 +2552,22 @@ static void print_console_keys(void)
 	}
 
 	print_bullet();
-	printf("Console ID: %s", console_id_friendly(kv + KV_CONSOLEID_OFF));
-	print_sep();
-	for (n = 0; n < KV_CONSOLEID_LEN; n++)
-		printf("%02X", kv[KV_CONSOLEID_OFF + n]);
+	printf("Console ID: ");
+
+	if (infoHidden)
+	{
+		print_hidden(12);
+		print_sep();
+		print_hidden(KV_CONSOLEID_LEN * 2);
+	}
+	else
+	{
+		printf("%s", console_id_friendly(kv + KV_CONSOLEID_OFF));
+		print_sep();
+
+		for (n = 0; n < KV_CONSOLEID_LEN; n++)
+			printf("%02X", kv[KV_CONSOLEID_OFF + n]);
+	}
 
 	n = kv_type(kv);
 
@@ -2819,6 +2965,28 @@ static void draw_info_bottom(void)
 	status_line("USB init", "success", CONSOLE_SUCCESS);
 }
 
+static void print_banner(void)
+{
+	if (panel_fits())
+		printf("XeLL git-" GITREV " - (C) 2007-2026 LibXenon.org, Free60.org\n\n");
+	else
+	{
+		printf("SocioCustoms ");
+		print_coloured(DISCORD_COLOUR, DISCORD_TEXT);
+		printf(" - XeLL git-" GITREV " - LibXenon.org, Free60.org\n\n");
+	}
+}
+
+static void redraw_info(void)
+{
+	console_clrscr();
+	redraw_logo();
+	print_banner();
+	draw_info_top();
+	draw_info_bottom();
+	scanAnnounced = 0;
+}
+
 int main(){
 	LogInit();
 	int i;
@@ -2862,14 +3030,7 @@ int main(){
 	console_clrscr();
 	redraw_logo();
 
-	if (panel_fits())
-		printf("XeLL git-" GITREV " - (C) 2007-2026 LibXenon.org, Free60.org\n\n");
-	else
-	{
-		printf("SocioCustoms ");
-		print_coloured(DISCORD_COLOUR, DISCORD_TEXT);
-		printf(" - XeLL git-" GITREV " - LibXenon.org, Free60.org\n\n");
-	}
+	print_banner();
 
 	console_close();
 	printf("XeLL - Xenon linux loader second stage " LONGVERSION "\n");
@@ -2975,6 +3136,25 @@ int main(){
 
 		update_temperatures();
 		keep_logo_in_place();
+
+		{
+			static struct controller_data_s pad;
+			static int held;
+			int combo;
+
+			if (get_controller_data(&pad, 0))
+			{
+				combo = pad.lb && pad.rb;
+
+				if (combo && !held)
+				{
+					infoHidden = !infoHidden;
+					redraw_info();
+				}
+
+				held = combo;
+			}
+		}
 
 		#ifndef NO_TFTP
 			if (dhcp_settled){
