@@ -2493,97 +2493,17 @@ void synchronize_timebases()
 #define NAND_OK      1
 #define NAND_FAILED  2
 
-int main(){
-	LogInit();
-	int i;
-	int consoleType = 0;
-	int nandStatus = NAND_SKIPPED;
-	int ataPresent = 0, atapiPresent = 0;
-	int procRow;
+static int consoleType = 0;
+static int nandStatus = NAND_SKIPPED;
+static int ataPresent = 0, atapiPresent = 0;
+static int procRow;
 #ifndef NO_NETWORKING
-	int netStatus = NETWORK_INIT_FAILURE;
+static int netStatus = NETWORK_INIT_FAILURE;
 #endif
 
-	printf("ANA Dump before Init:\n");
-	dumpana();
-
-	// linux needs this
-	synchronize_timebases();
-	
-	// irqs preinit (SMC related)
-	*(volatile uint32_t*)0xea00106c = 0x1000000;
-	*(volatile uint32_t*)0xea001064 = 0x10;
-	*(volatile uint32_t*)0xea00105c = 0xc000000;
-
-	// Reset the ROL state in case it is corrupted by
-	// ARGON_DATA JTAG, a rogue libxenon app, etc.
-	xenon_smc_set_led(0, 0);
-
-	xenon_smc_start_bootanim();
-
-	// flush console after each outputted char
-	setbuf(stdout,NULL);
-
-	xenos_init(VIDEO_MODE_AUTO);
-
-	printf("ANA Dump after Init:\n");
-	dumpana();
-
-#ifdef SWIZZY_THEME
-	console_set_colors(CONSOLE_COLOR_BLACK,CONSOLE_COLOR_ORANGE); // Orange text on black bg
-#elif defined XTUDO_THEME
-	console_set_colors(CONSOLE_COLOR_BLACK,CONSOLE_COLOR_PINK); // Pink text on black bg
-#elif defined DEFAULT_THEME
-	console_set_colors(COLOUR_BG,CONSOLE_COLOR_WHITE); // White text on charcoal
-#else
-	console_set_colors(CONSOLE_COLOR_BLACK,CONSOLE_COLOR_GREEN); // Green text on black bg
-#endif
-	console_init();
-
-	console_clrscr();
-	redraw_logo();
-
-	if (panel_fits())
-		printf("XeLL git-" GITREV " - (C) 2007-2026 LibXenon.org, Free60.org\n\n");
-	else
-	{
-		printf("SocioCustoms ");
-		print_coloured(DISCORD_COLOUR, DISCORD_TEXT);
-		printf(" - XeLL git-" GITREV " - LibXenon.org, Free60.org\n\n");
-	}
-
-	console_close();
-	printf("XeLL - Xenon linux loader second stage " LONGVERSION "\n");
-	printf("Built with GCC " GCC_VERSION " and Binutils " BINUTILS_VERSION " \n");
-	console_open();
-
-	//delay(3); //give the user a chance to see our splash screen <- network init should last long enough...
-
-	xenon_sound_init();
-
-	console_close();
-	xenon_make_it_faster(XENON_SPEED_FULL);
-	console_open();
-
-	if (xenon_get_console_type() != REV_CORONA_PHISON) //Not needed for MMC type of consoles! ;)
-	{
-		console_close();
-		printf(" * nand init\n");
-		sfcx_init();
-		console_open();
-
-		nandStatus = (sfc.initialized == SFCX_INITIALIZED) ? NAND_OK : NAND_FAILED;
-
-		if (sfc.initialized != SFCX_INITIALIZED)
-		{
-			print_coloured(CONSOLE_ERR, " ! sfcx initialization failure\n");
-			print_coloured(CONSOLE_ERR, " ! nand related features will not be available\n");
-			delay(5);
-		}
-	}
-
-	xenon_config_init();
-
+static void draw_info_top(void)
+{
+	int i;
 
 	/* display some cpu info */
 	consoleType = xenon_get_console_type();
@@ -2746,36 +2666,10 @@ int main(){
 
 	print_console_keys();
 #endif
+}
 
-	console_close();
-
-#ifndef NO_NETWORKING
-	printf(" * network init\n");
-	netStatus = network_start();
-
-	printf(" * starting httpd server...");
-	httpd_start();
-	printf("success\n");
-#endif
-
-	printf(" * usb init\n");
-	usb_init();
-	usb_do_poll();
-
-	// FIXME: Not initializing these devices here causes an interrupt storm in
-	// linux.
-	printf(" * sata hdd init\n");
-	ataPresent = (xenon_ata_init() == 0);
-
-#ifndef NO_DVD
-	printf(" * sata dvd init\n");
-	atapiPresent = (xenon_atapi_init() == 0);
-#endif
-
-	mount_all_devices();
-
-	console_open();
-
+static void draw_info_bottom(void)
+{
 	printf("   GPU ID: %04x rev %02x", xenon_get_XenosID(), xenos_revision());
 
 	{
@@ -2923,6 +2817,125 @@ int main(){
 #endif
 
 	status_line("USB init", "success", CONSOLE_SUCCESS);
+}
+
+int main(){
+	LogInit();
+	int i;
+
+	printf("ANA Dump before Init:\n");
+	dumpana();
+
+	// linux needs this
+	synchronize_timebases();
+	
+	// irqs preinit (SMC related)
+	*(volatile uint32_t*)0xea00106c = 0x1000000;
+	*(volatile uint32_t*)0xea001064 = 0x10;
+	*(volatile uint32_t*)0xea00105c = 0xc000000;
+
+	// Reset the ROL state in case it is corrupted by
+	// ARGON_DATA JTAG, a rogue libxenon app, etc.
+	xenon_smc_set_led(0, 0);
+
+	xenon_smc_start_bootanim();
+
+	// flush console after each outputted char
+	setbuf(stdout,NULL);
+
+	xenos_init(VIDEO_MODE_AUTO);
+
+	printf("ANA Dump after Init:\n");
+	dumpana();
+
+#ifdef SWIZZY_THEME
+	console_set_colors(CONSOLE_COLOR_BLACK,CONSOLE_COLOR_ORANGE); // Orange text on black bg
+#elif defined XTUDO_THEME
+	console_set_colors(CONSOLE_COLOR_BLACK,CONSOLE_COLOR_PINK); // Pink text on black bg
+#elif defined DEFAULT_THEME
+	console_set_colors(COLOUR_BG,CONSOLE_COLOR_WHITE); // White text on charcoal
+#else
+	console_set_colors(CONSOLE_COLOR_BLACK,CONSOLE_COLOR_GREEN); // Green text on black bg
+#endif
+	console_init();
+
+	console_clrscr();
+	redraw_logo();
+
+	if (panel_fits())
+		printf("XeLL git-" GITREV " - (C) 2007-2026 LibXenon.org, Free60.org\n\n");
+	else
+	{
+		printf("SocioCustoms ");
+		print_coloured(DISCORD_COLOUR, DISCORD_TEXT);
+		printf(" - XeLL git-" GITREV " - LibXenon.org, Free60.org\n\n");
+	}
+
+	console_close();
+	printf("XeLL - Xenon linux loader second stage " LONGVERSION "\n");
+	printf("Built with GCC " GCC_VERSION " and Binutils " BINUTILS_VERSION " \n");
+	console_open();
+
+	//delay(3); //give the user a chance to see our splash screen <- network init should last long enough...
+
+	xenon_sound_init();
+
+	console_close();
+	xenon_make_it_faster(XENON_SPEED_FULL);
+	console_open();
+
+	if (xenon_get_console_type() != REV_CORONA_PHISON) //Not needed for MMC type of consoles! ;)
+	{
+		console_close();
+		printf(" * nand init\n");
+		sfcx_init();
+		console_open();
+
+		nandStatus = (sfc.initialized == SFCX_INITIALIZED) ? NAND_OK : NAND_FAILED;
+
+		if (sfc.initialized != SFCX_INITIALIZED)
+		{
+			print_coloured(CONSOLE_ERR, " ! sfcx initialization failure\n");
+			print_coloured(CONSOLE_ERR, " ! nand related features will not be available\n");
+			delay(5);
+		}
+	}
+
+	xenon_config_init();
+
+
+	draw_info_top();
+
+	console_close();
+
+#ifndef NO_NETWORKING
+	printf(" * network init\n");
+	netStatus = network_start();
+
+	printf(" * starting httpd server...");
+	httpd_start();
+	printf("success\n");
+#endif
+
+	printf(" * usb init\n");
+	usb_init();
+	usb_do_poll();
+
+	// FIXME: Not initializing these devices here causes an interrupt storm in
+	// linux.
+	printf(" * sata hdd init\n");
+	ataPresent = (xenon_ata_init() == 0);
+
+#ifndef NO_DVD
+	printf(" * sata dvd init\n");
+	atapiPresent = (xenon_atapi_init() == 0);
+#endif
+
+	mount_all_devices();
+
+	console_open();
+
+	draw_info_bottom();
 
 #ifndef NO_NETWORKING
 	network_dhcp_poll();
