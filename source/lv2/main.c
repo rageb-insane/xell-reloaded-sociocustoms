@@ -36,6 +36,7 @@
 #include "config.h"
 #include "file.h"
 #include "discord.h"
+#include "instagram.h"
 #include "logo.h"
 
 #ifndef NO_TFTP
@@ -172,16 +173,20 @@ void draw_logo()
 	}
 }
 
-#define DISCORD_TEXT   "@socioculture"
-#define DISCORD_COLOUR 0xF2655800
-#define DISCORD_ROW  9
-#define TEMPS_ROW    11
+#define DISCORD_TEXT     "@zgxry"
+#define DISCORD_COLOUR   0xF2655800
+#define INSTAGRAM_TEXT   "@zgxryy"
+#define INSTAGRAM_COLOUR 0x7B2ADD00
+#define DISCORD_ROW   13
+#define INSTAGRAM_ROW 14
+#define TEMPS_ROW     16
 #define TEMPS_LINES  4
 #define TEMPS_WIDTH  11
 
 #define LOGO_BAND_H ((TEMPS_ROW + TEMPS_LINES) * 16)
 
 static void draw_discord(void);
+static void draw_instagram(void);
 static void draw_temperatures(void);
 
 static int overscan_top(void)
@@ -210,6 +215,7 @@ static void redraw_logo(void)
 
 	draw_logo();
 	draw_discord();
+	draw_instagram();
 	draw_temperatures();
 }
 
@@ -1153,21 +1159,34 @@ static const char *smc_version(void)
 #define BLURPLE_R ((DISCORD_COLOUR >>  8) & 0xff)
 #define BLURPLE_G ((DISCORD_COLOUR >> 16) & 0xff)
 #define BLURPLE_B ((DISCORD_COLOUR >> 24) & 0xff)
-#define DISCORD_GAP 4
+#define SOCIAL_GAP 4
+
+static int social_col(void)
+{
+	int left = panel_right() - LOGO_WIDTH;
+	int iconw = (DISCORD_WIDTH > INSTAGRAM_WIDTH) ? DISCORD_WIDTH : INSTAGRAM_WIDTH;
+	int textw = (int)strlen(DISCORD_TEXT);
+	int other = (int)strlen(INSTAGRAM_TEXT);
+	int combo;
+
+	if (other > textw)
+		textw = other;
+
+	combo = iconw + SOCIAL_GAP + textw * 8;
+
+	return (left + (LOGO_WIDTH - combo) / 2 + iconw + SOCIAL_GAP) / 8;
+}
 
 static void draw_discord(void)
 {
-	int len, left, combo, col, iconx, icony, x, y;
+	int col, iconx, icony, x, y;
 	unsigned int ix, iy;
 
 	if (!panel_fits())
 		return;
 
-	len   = (int)strlen(DISCORD_TEXT);
-	left  = panel_right() - LOGO_WIDTH;
-	combo = DISCORD_WIDTH + DISCORD_GAP + len * 8;
-	col   = (left + (LOGO_WIDTH - combo) / 2 + DISCORD_WIDTH + DISCORD_GAP) / 8;
-	iconx = col * 8 - DISCORD_GAP - DISCORD_WIDTH;
+	col   = social_col();
+	iconx = col * 8 - SOCIAL_GAP - DISCORD_WIDTH;
 	icony = DISCORD_ROW * 16 + (16 - DISCORD_HEIGHT) / 2;
 	x     = console_get_cursor_x();
 	y     = console_get_cursor_y();
@@ -1188,6 +1207,38 @@ static void draw_discord(void)
 
 	console_set_cursor(col, DISCORD_ROW);
 	print_coloured(DISCORD_COLOUR, DISCORD_TEXT);
+
+	console_set_cursor(x, y);
+}
+
+static void draw_instagram(void)
+{
+	int col, iconx, icony, x, y;
+	unsigned int ix, iy;
+
+	if (!panel_fits())
+		return;
+
+	col   = social_col();
+	iconx = col * 8 - SOCIAL_GAP - INSTAGRAM_WIDTH;
+	icony = INSTAGRAM_ROW * 16 + (16 - INSTAGRAM_HEIGHT) / 2;
+	x     = console_get_cursor_x();
+	y     = console_get_cursor_y();
+
+	for (iy = 0; iy < INSTAGRAM_HEIGHT; iy++)
+	{
+		for (ix = 0; ix < INSTAGRAM_WIDTH; ix++)
+		{
+			unsigned int i = (iy * INSTAGRAM_WIDTH + ix) * 3;
+
+			console_pset(iconx + ix, icony + iy,
+				     instagram_rgb[i], instagram_rgb[i + 1],
+				     instagram_rgb[i + 2]);
+		}
+	}
+
+	console_set_cursor(col, INSTAGRAM_ROW);
+	print_coloured(INSTAGRAM_COLOUR, INSTAGRAM_TEXT);
 
 	console_set_cursor(x, y);
 }
@@ -2971,8 +3022,10 @@ static void print_banner(void)
 		printf("XeLL git-" GITREV " - (C) 2007-2026 LibXenon.org, Free60.org\n\n");
 	else
 	{
-		printf("SocioCustoms ");
+		printf("ZG's Consoles ");
 		print_coloured(DISCORD_COLOUR, DISCORD_TEXT);
+		printf(" ");
+		print_coloured(INSTAGRAM_COLOUR, INSTAGRAM_TEXT);
 		printf(" - XeLL git-" GITREV " - LibXenon.org, Free60.org\n\n");
 	}
 }
